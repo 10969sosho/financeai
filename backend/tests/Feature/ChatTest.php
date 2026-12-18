@@ -35,11 +35,7 @@ final class ChatTest extends TestCase
         $this->user = User::factory()->create();
     }
 
-    /**
-     * POST /chat mengembalikan pending status dan dispatch job ke queue.
-     * Queue::fake() mencegah job jalan — kita hanya verifikasi dispatch.
-     */
-    public function test_async_chat_returns_pending_status_and_dispatches_job(): void
+    public function test_chat_returns_processed_reply_without_dispatching_a_job(): void
     {
         Queue::fake();
         FinancialAssistant::fake(['Oke.']);
@@ -48,16 +44,15 @@ final class ChatTest extends TestCase
             ->postJson('/api/v1/chat', ['body' => 'makan 25 ribu'])
             ->assertOk();
 
-        $this->assertSame('pending', $response->json('data.message.status'));
-        $this->assertSame('', $response->json('data.message.content'));
+        $this->assertSame('completed', $response->json('data.message.status'));
+        $this->assertSame('Oke.', $response->json('data.message.content'));
         $this->assertSame([], $response->json('data.transactions'));
 
-        Queue::assertPushed(ProcessChatMessage::class);
+        Queue::assertNotPushed(ProcessChatMessage::class);
     }
 
     /**
-     * Full flow: sync queue menjalankan job langsung → transaksi tercipta.
-     * Tanpa Queue::fake() — biarkan sync queue bekerja.
+     * Full flow: pemrosesan langsung menghasilkan transaksi.
      */
     public function test_full_chat_flow_creates_transaction(): void
     {
@@ -208,7 +203,7 @@ final class ChatTest extends TestCase
     }
 
     /**
-     * Kontrak respons POST /chat persis API_REFERENCE (async shape).
+     * Kontrak respons POST /chat persis API_REFERENCE.
      */
     public function test_chat_create_flow_returns_exact_api_reference_shape(): void
     {
@@ -261,14 +256,14 @@ final class ChatTest extends TestCase
             ->postJson('/api/v1/chat', ['session_id' => $session->id, 'body' => 'lanjut'])
             ->assertOk();
 
-        // Sync queue menjalankan job; assertPrompted mengecek prompt yang terekam.
+        // assertPrompted mengecek prompt yang terekam.
         FinancialAssistant::assertPrompted(function (AgentPrompt $prompt): bool {
             /** @var array<int, \Laravel\Ai\Messages\Message> $context */
             $context = iterator_to_array($prompt->agent->messages(), false);
 
-            // Konteks = 20 pesan terakhir (pending assistant excluded) + body dikirim sebagai prompt.
+            // Konteks = 20 pesan sebelum prompt + body dikirim sebagai prompt.
             return count($context) === 20
-                && $context[19]->content === 'lanjut'
+                && ! in_array('lanjut', array_column($context, 'content'), true)
                 && $prompt->prompt === 'lanjut';
         });
     }
@@ -343,7 +338,7 @@ final class ChatTest extends TestCase
     }
 
     /**
-     * Provider gagal → status message = failed (async, bukan 503).
+     * Provider gagal → status message = failed.
      */
     public function test_provider_failure_sets_message_status_to_failed(): void
     {
@@ -355,7 +350,7 @@ final class ChatTest extends TestCase
             ->postJson('/api/v1/chat', ['body' => 'makan 25 ribu'])
             ->assertOk();
 
-        // Sync queue menjalankan job; provider gagal → status = failed.
+        // Provider gagal → status = failed.
         $assistantMessage = Message::query()->where('role', 'assistant')->sole();
         $this->assertSame('failed', $assistantMessage->status);
         $this->assertStringContainsString('AI', $assistantMessage->content);

@@ -25,7 +25,7 @@ use Laravel\Ai\Responses\Data\ToolResult;
 
 /**
  * Orkestrasi pipeline chat (ARCHITECTURE §4):
- * Fase 1 — handle(): simpan pesan user → buat pending assistant msg → dispatch job → return
+ * Fase 1 — handle(): simpan pesan user → buat pending assistant msg → process() → return
  * Fase 2 — process(): prompt agent (+tool loop SDK) → update assistant msg → audit trail
  * dengan metadata.actions sebagai jejak audit (AI-8).
  */
@@ -35,7 +35,7 @@ final readonly class ChatService
     private const CONTEXT_WINDOW = 20;
 
     /**
-     * Fase 1: Simpan user message + pending assistant message + dispatch job.
+     * Fase 1: Simpan user message + pending assistant message, lalu proses langsung.
      *
      * @return array{message: Message, session: ChatSession}
      */
@@ -60,7 +60,7 @@ final readonly class ChatService
             return $message;
         });
 
-        // 2. Buat pending assistant message — akan diupdate oleh job.
+        // 2. Buat pending assistant message — akan diperbarui setelah pemrosesan.
         $assistantMessage = DB::transaction(function () use ($session, $user): Message {
             $message = $session->messages()->create([
                 'user_id' => $user->id,
@@ -76,7 +76,7 @@ final readonly class ChatService
 
         // 3. Process synchronously — queue worker tidak available di production.
         try {
-            $this->process($user, $session->id, $assistantMessage);
+            $this->process($user, $session->id, $assistantMessage, $userMessage->id);
         } catch (\Throwable $e) {
             report($e);
             $assistantMessage->update([
@@ -89,29 +89,29 @@ final readonly class ChatService
     }
 
     /**
-     * Fase 2: Dipanggil oleh ProcessChatMessage job.
+     * Fase 2: Dipanggil langsung oleh handle() atau oleh job lama.
      * Prompt agent → update assistant message → return audit trail.
      *
      * @return array{actions: array<int, array<string, mixed>>, affectedIds: array<int, int>}
      */
-    public function process(User $user, int $sessionId, Message $assistantMessage): array
+    public function process(User $user, int $sessionId, Message $assistantMessage, ?int $promptId = null): array
     {
         /** @var ChatSession $session */
         $session = $user->chatSessions()->findOrFail($sessionId);
 
-        // Ambil pesan user terakhir (body) untuk prompt.
-        /** @var Message $lastUserMessage */
-        $lastUserMessage = $session->messages()
+        // Permintaan baru membawa ID pesan asal. Job lama hanya menyimpan ID balasan.
+        $prompts = $session->messages()
             ->where('role', 'user')
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
-            ->first();
+            ->where('id', '<', $assistantMessage->id);
+        $prompt = $promptId === null
+            ? $prompts->orderByDesc('id')->firstOrFail()
+            : $prompts->findOrFail($promptId);
 
-        // Konteks: N pesan terakhir session (CS-2).
-        $context = $this->contextMessagesFor($session);
+        // Isi prompt dikirim terpisah. Jangan sertakan pesan yang datang sesudahnya.
+        $context = $this->contextMessagesFor($session, $prompt->id);
 
         // Prompt agent — SDK menjalankan tool loop; tool delegasi ke Action layer.
-        $response = $this->promptAgent($user, $context, $lastUserMessage->content);
+        $response = $this->promptAgent($user, $context, $prompt->content);
 
         // metadata.actions = jejak audit eksekusi tool (AI-8).
         [$actions, $affectedIds] = $this->buildAuditTrail($response);
@@ -160,9 +160,10 @@ final readonly class ChatService
     /**
      * @return array<int, AgentMessage>
      */
-    private function contextMessagesFor(ChatSession $session): array
+    private function contextMessagesFor(ChatSession $session, int $beforeId): array
     {
         return $session->messages()
+            ->where('id', '<', $beforeId)
             ->where(function ($query): void {
                 // Hanya user messages + assistant yang sudah selesai/failed (punya konten).
                 $query->where('role', 'user')
