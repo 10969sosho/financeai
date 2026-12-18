@@ -83,31 +83,30 @@ Daftar session user, urut `last_message_at` desc.
 ### POST /chat 🔒 — **endpoint inti MVP**
 
 ```json
-// Request (session_id opsional; tanpa session_id = buat/pakai session aktif terakhir)
+// Request (session_id opsional; tanpa session_id = buat sesi baru)
 { "session_id": 5, "body": "beli kopi 20 ribu" }
 ```
 
 ```json
-// 200 — respons assistant + efek data (async: status pending, diproses via queue)
 {
   "data": {
     "message": {
       "id": 104, "role": "assistant",
-      "content": "",
-      "status": "pending",
+      "content": "Layanan AI sedang tidak tersedia. Coba lagi sebentar.",
+      "status": "failed",
       "metadata": null,
-      "created_at": "..."
+      "created_at": "2026-01-01T08:00:00Z"
     },
     "transactions": []
   }
 }
 ```
 
-Perilaku:
+Contoh di atas menunjukkan respons HTTP 200 saat pemrosesan AI gagal.
 
-- Response langsung dengan status `pending`; AI diproses via queue async.
-- Client poll `GET /sessions/{id}/messages` untuk cek `status` field.
-- Status berubah: `pending` → `processing` → `completed` (atau `failed`).
+- Server menyimpan balasan sementara dengan status `pending`, memprosesnya dalam permintaan yang sama, lalu membaca ulang balasan sebelum merespons.
+- Periksa `data.message.status` untuk membedakan `completed` dan `failed`. Klien tidak perlu melakukan polling pada alur ini.
+- `data.transactions` selalu berupa array kosong. Lihat `data.message.metadata.actions` untuk aksi yang tercatat saat pemrosesan berhasil.
 - Ambigu (AI-3) → `completed` dengan pertanyaan klarifikasi, `transactions: []`.
 - Koreksi (AI-4) → `completed` dengan action `update_transaction`.
 - Provider gagal → `failed` dengan pesan error.
