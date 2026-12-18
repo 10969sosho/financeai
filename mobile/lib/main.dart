@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'config/theme.dart';
 import 'services/auth_service.dart';
@@ -15,7 +15,9 @@ void main() {
 }
 
 class FinanceAIApp extends ConsumerWidget {
-  const FinanceAIApp({super.key});
+  const FinanceAIApp({super.key, this.theme});
+
+  final ThemeData? theme;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -30,7 +32,7 @@ class FinanceAIApp extends ConsumerWidget {
 
     return MaterialApp(
       title: 'FinanceAI',
-      theme: AppTheme.light,
+      theme: theme ?? AppTheme.light,
       debugShowCheckedModeBanner: false,
       home: authStatus == AuthStatus.unknown
           ? const Scaffold(

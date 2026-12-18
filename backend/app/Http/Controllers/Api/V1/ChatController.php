@@ -22,7 +22,7 @@ final class ChatController extends Controller
      * POST /api/v1/chat — endpoint inti MVP (API_REFERENCE).
      * Rate limit 30 req/menit/user (IS-3) via throttle:chat.
      *
-     * Returns segera dengan status pending; AI diproses via queue.
+     * Balasan dibaca ulang setelah pemrosesan sinkron.
      */
     public function store(StoreChatRequest $request): JsonResponse
     {
