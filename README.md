@@ -2,6 +2,10 @@
 
 FinanceAI is a Flutter expense tracker with a Laravel API. You can log a purchase in Indonesian, correct the amount later, or scan a receipt.
 
+## Automated checks
+
+Backend tests use SQLite and simulated assistant responses. The mobile job analyzes the Flutter client and checks the signed-out login form. See the [workflow](.github/workflows/quality.yml) for the commands.
+
 ## When should a chat message change the ledger?
 
 A message can be incomplete, or it can refer to an earlier purchase. Those cases need different database writes.
@@ -44,4 +48,4 @@ php artisan migrate
 php artisan serve --host=127.0.0.1
 ```
 
-For the Flutter client, run `flutter pub get` in `mobile/` and check that your device can reach the API before running `flutter run`.
+For the Flutter client, run `flutter pub get` in `mobile/` and set the API address explicitly. For a desktop browser, use `flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8000/api/v1`. On a physical device, use a reachable development host. Omitting the override selects the hosted API.

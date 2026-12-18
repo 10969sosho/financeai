@@ -6,12 +6,12 @@ namespace Tests\Feature;
 
 use App\Ai\Agents\FinancialAssistant;
 use App\Jobs\ProcessChatMessage;
-use App\Models\ActivityLog;
 use App\Models\Category;
 use App\Models\ChatSession;
 use App\Models\Message;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\ChatService;
 use Database\Seeders\CategorySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -373,5 +373,22 @@ final class ChatTest extends TestCase
             ->postJson('/api/v1/chat', [])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['body']);
+    }
+
+    public function test_concurrent_send_uses_the_originating_prompt(): void
+    {
+        $session = ChatSession::factory()->for($this->user)->create();
+        $messages = $session->messages();
+        $author = ['user_id' => $this->user->id];
+        $first = $messages->create($author + ['role' => 'user', 'content' => 'kopi']);
+        $messages->create($author + ['role' => 'user', 'content' => 'teh']);
+        $reply = $messages->create($author + ['role' => 'assistant', 'content' => '', 'status' => 'pending']);
+        FinancialAssistant::fake(['Siap.']);
+
+        app(ChatService::class)->process($this->user, $session->id, $reply, $first->id);
+
+        FinancialAssistant::assertPrompted(fn (AgentPrompt $prompt): bool => $prompt->prompt === 'kopi' && iterator_to_array($prompt->agent->messages()) === []
+        );
+        $this->assertSame('completed', $reply->fresh()->status);
     }
 }

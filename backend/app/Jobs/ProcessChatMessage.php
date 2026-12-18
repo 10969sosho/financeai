@@ -4,21 +4,15 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Ai\Agents\FinancialAssistant;
 use App\Exceptions\AiProviderFailedException;
-use App\Models\ActivityLog;
 use App\Models\Message;
+use App\Models\User;
 use App\Services\ChatService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Str;
-use Laravel\Ai\Messages\AssistantMessage as AgentAssistantMessage;
-use Laravel\Ai\Messages\Message as AgentMessage;
-use Laravel\Ai\Messages\UserMessage as AgentUserMessage;
-use Laravel\Ai\Responses\Data\ToolResult;
 
 /**
  * Proses pesan chat secara async via queue (ARCHITECTURE §6 — queue-ready).
@@ -51,8 +45,8 @@ final class ProcessChatMessage implements ShouldQueue
             return;
         }
 
-        /** @var \App\Models\User|null $user */
-        $user = \App\Models\User::query()->find($this->userId);
+        /** @var User|null $user */
+        $user = User::query()->find($this->userId);
         if (! $user) {
             return;
         }
@@ -62,7 +56,7 @@ final class ProcessChatMessage implements ShouldQueue
 
         // 2. Prompt agent via ChatService::process().
         try {
-            $result = $chat->process(
+            $chat->process(
                 $user,
                 $this->sessionId,
                 $assistantMessage,
@@ -76,8 +70,6 @@ final class ProcessChatMessage implements ShouldQueue
             return;
         }
 
-        // 3. Log activity untuk setiap tool call (AI-8).
-        $this->logActivities($user, $result['actions']);
     }
 
     /**
@@ -91,34 +83,6 @@ final class ProcessChatMessage implements ShouldQueue
             $assistantMessage->update([
                 'status' => 'failed',
                 'content' => 'Terjadi kesalahan pemrosesan. Silakan coba lagi.',
-            ]);
-        }
-    }
-
-    /**
-     * Log setiap action ke activity_logs table.
-     *
-     * @param array<int, array<string, mixed>> $actions
-     */
-    private function logActivities(\App\Models\User $user, array $actions): void
-    {
-        foreach ($actions as $action) {
-            $subjectType = null;
-            $subjectId = null;
-
-            if (isset($action['transaction_id'])) {
-                $subjectType = \App\Models\Transaction::class;
-                $subjectId = $action['transaction_id'];
-            }
-
-            ActivityLog::create([
-                'user_id' => $user->id,
-                'action' => $action['action'],
-                'subject_type' => $subjectType,
-                'subject_id' => $subjectId,
-                'payload' => $action['payload'] ?? null,
-                'result' => $action['result'] ?? 'ok',
-                'error_message' => $action['error'] ?? null,
             ]);
         }
     }

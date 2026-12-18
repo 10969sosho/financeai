@@ -1,0 +1,42 @@
+name: Quality
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, pdo_sqlite, pdo_pgsql, intl, zip, gd, bcmath, exif
+          coverage: none
+      - run: composer validate --no-check-publish
+      - run: composer install --prefer-dist --no-interaction --no-scripts
+      - run: |
+          touch .env.testing
+          APP_KEY="base64:$(openssl rand -base64 32)" php artisan test
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

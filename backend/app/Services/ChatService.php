@@ -6,14 +6,14 @@ namespace App\Services;
 
 use App\Ai\Agents\FinancialAssistant;
 use App\Exceptions\AiProviderFailedException;
-use App\Jobs\ProcessChatMessage;
+use App\Models\ActivityLog;
 use App\Models\ChatSession;
 use App\Models\Message;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
-use Laravel\Ai\Ai;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Ai\Exceptions\AiException;
@@ -124,6 +124,7 @@ final readonly class ChatService
                 'status' => 'completed',
             ]);
 
+            $this->logActivities($user, $actions);
             $session->forceFill(['last_message_at' => $assistantMessage->fresh()->created_at])->save();
         });
 
@@ -190,13 +191,11 @@ final readonly class ChatService
         try {
             $agent = new FinancialAssistant($user, $context);
 
-            return Ai::openrouter('dots-studio/dots-3-note-preview:free')
-                ->agent($agent)
-                ->prompt($body);
-        } catch (AiException|ConnectionException|\Illuminate\Http\Client\RequestException|\RuntimeException $e) {
+            return $agent->prompt($body, provider: 'openrouter', model: 'dots-studio/dots-3-note-preview:free');
+        } catch (AiException|ConnectionException|RequestException|\RuntimeException $e) {
             report($e);
 
-            // Pesan user sudah tersimpan di atas; API merespons 503 (ARCHITECTURE §4).
+            // Pesan user sudah tersimpan di atas; handle() akan menandai balasan sebagai failed.
             throw new AiProviderFailedException($e->getMessage(), previous: $e);
         }
     }
@@ -244,5 +243,33 @@ final readonly class ChatService
     private function actionNameFor(string $toolName): string
     {
         return Str::snake(preg_replace('/Tool$/', '', $toolName) ?? $toolName);
+    }
+
+    /**
+     * Log setiap action ke activity_logs table.
+     *
+     * @param  array<int, array<string, mixed>>  $actions
+     */
+    private function logActivities(User $user, array $actions): void
+    {
+        foreach ($actions as $action) {
+            $subjectType = null;
+            $subjectId = null;
+
+            if (isset($action['transaction_id'])) {
+                $subjectType = Transaction::class;
+                $subjectId = $action['transaction_id'];
+            }
+
+            ActivityLog::create([
+                'user_id' => $user->id,
+                'action' => $action['action'],
+                'subject_type' => $subjectType,
+                'subject_id' => $subjectId,
+                'payload' => $action['payload'] ?? null,
+                'result' => $action['result'] ?? 'ok',
+                'error_message' => $action['error'] ?? null,
+            ]);
+        }
     }
 }
